@@ -1,0 +1,34 @@
+company,ats,slug,tracks
+Anthropic,greenhouse,anthropic,policy operations
+OpenAI,ashby,openai,policy operations
+Scale AI,greenhouse,scaleai,policy operations
+Cohere,ashby,cohere,policy operations
+Runway,ashby,runway-ml,policy operations
+ElevenLabs,ashby,elevenlabs,policy operations
+Notion,ashby,notion,policy operations
+METR,lever,metr,policy operations
+Coefficient Giving,ashby,coefficientgiving,policy operations
+Code for America,greenhouse,codeforamerica,policy operations
+Harvey,ashby,harvey,legaltech operations policy
+Legora,ashby,legora,legaltech operations policy
+Norm Ai,ashby,norm-ai,legaltech operations policy
+Crosby,ashby,crosby,legaltech operations policy
+EvenUp,ashby,evenup,legaltech operations policy
+Ivo,ashby,ivo-inc,legaltech operations policy
+GC AI,ashby,gc-ai,legaltech operations policy
+Spellbook,ashby,spellbook.com,legaltech operations policy
+Eve,greenhouse,eve,legaltech operations policy
+Discord,greenhouse,discord,policy
+Reddit,greenhouse,reddit,policy
+Pinterest,greenhouse,pinterest,policy
+Twitch,greenhouse,twitch,policy
+Airbnb,greenhouse,airbnb,policy
+Lyft,greenhouse,lyft,policy
+DoorDash,greenhouse,doordashusa,policy
+Coinbase,greenhouse,coinbase,policy
+Stripe,greenhouse,stripe,policy
+Figma,greenhouse,figma,policy
+Duolingo,greenhouse,duolingo,policy
+Spotify,lever,spotify,policy
+Match Group,lever,matchgroup,policy
+Roblox,greenhouse,roblox,policy
