@@ -53,8 +53,9 @@ def normalize(company, ats, j):
         title, url, key = j["text"], j["hostedUrl"], j["id"]
         cats = j.get("categories") or {}
         loc = "; ".join(cats.get("allLocations") or [cats.get("location") or ""])
-        if j.get("workplaceType") == "remote":
-            loc += " (Remote)"
+        # Boards mark many foreign and hybrid jobs "remote", so use it only if no place is given.
+        if j.get("workplaceType") == "remote" and not loc.strip():
+            loc = "Remote"
     else:
         if j.get("isListed") is False:
             return None
@@ -62,8 +63,8 @@ def normalize(company, ats, j):
         key = j.get("id") or url
         extra = [s.get("location", "") for s in j.get("secondaryLocations") or []]
         loc = "; ".join(x for x in [j.get("location") or "", *extra] if x)
-        if j.get("isRemote"):
-            loc += " (Remote)"
+        if j.get("isRemote") and not loc.strip():
+            loc = "Remote"
         pay = (j.get("compensation") or {}).get("compensationTierSummary") or ""
     return {"key": f"{ats}:{key}", "company": company, "title": title.strip(),
             "location": loc.strip() or "Location not listed", "pay": pay, "url": url}
