@@ -1,0 +1,20 @@
+name: Daily job feed
+on:
+  schedule:
+    - cron: "17 12 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: job-feed
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 fetch_jobs.py
+      - name: Save the list
+        run: |
+          git config user.name "job-feed"
+          git config user.email "job-feed@users.noreply.github.com"
+          git add open_jobs.json
+          git diff --cached --quiet || (git commit -m "Update open jobs" && git push)
