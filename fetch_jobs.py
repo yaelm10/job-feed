@@ -2,6 +2,7 @@
 keeps postings that match filters.json, and writes them to open_jobs.json.
 Uses only the Python standard library."""
 import csv
+import html
 import json
 import re
 import sys
@@ -12,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 URLS = {
-    "greenhouse": ["https://boards-api.greenhouse.io/v1/boards/{}/jobs"],
+    "greenhouse": ["https://boards-api.greenhouse.io/v1/boards/{}/jobs?content=true"],
     "lever": ["https://api.lever.co/v0/postings/{}?mode=json",
               "https://api.eu.lever.co/v0/postings/{}?mode=json"],
     "ashby": ["https://api.ashbyhq.com/posting-api/job-board/{}?includeCompensation=true"],
@@ -97,6 +98,24 @@ def matches(job, f):
     return True
 
 
+def posting_text(ats, j):
+    """Full posting as plain text, so it can be read without opening the job site."""
+    if ats == "lever":
+        parts = [j.get("descriptionPlain") or ""]
+        parts += [f"{x.get('text', '')}\n{x.get('content', '')}" for x in j.get("lists") or []]
+        parts.append(j.get("additionalPlain") or "")
+        raw = "\n".join(parts)
+    elif ats == "ashby":
+        raw = j.get("descriptionPlain") or j.get("descriptionHtml") or ""
+    else:
+        raw = html.unescape(j.get("content") or "")
+    raw = re.sub(r"(?i)<li[^>]*>", "\n- ", raw)
+    raw = re.sub(r"(?i)<br[^>]*>|</(p|div|h[1-6]|ul|ol)>", "\n", raw)
+    raw = html.unescape(re.sub(r"</?[a-zA-Z][^>]*>", "", raw)).replace("\xa0", " ")
+    raw = re.sub(r"[ \t]+", " ", raw)
+    return re.sub(r"\s*\n\s*", "\n", raw).strip()[:15000]
+
+
 def posted_date(ats, j):
     """Best available posting date as YYYY-MM-DD, or "" if the board gives none."""
     if ats == "lever":
@@ -136,6 +155,7 @@ def main():
                     if matches(job, filters):
                         del job["tracks"]
                         job["posted"] = posted_date(ats, raw)
+                        job["text"] = posting_text(ats, raw)
                         job["first_seen"] = before.get(job["key"], {}).get("first_seen", today)
                         mine[job["key"]] = job
             except Exception as e:
