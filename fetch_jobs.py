@@ -5,10 +5,14 @@ import csv
 import html
 import json
 import re
+import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+import urllib.robotparser
+import urllib.error
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -124,6 +128,184 @@ def posted_date(ats, j):
     return str(j.get("first_published") or j.get("publishedAt") or "")[:10]
 
 
+def wide_search(cfg, filters, skip_companies):
+    """Search the free public job list at data.stapply.ai (made by the open-source
+    project kalil0321/ats-scrapers). It covers Google, Meta, Apple, Amazon, TikTok,
+    law firms, nonprofits and thousands of other employers. Returns (jobs, info)."""
+    try:
+        import duckdb
+    except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--break-system-packages",
+                        "duckdb==" + cfg["duckdb_version"]], check=True, timeout=240)
+        import duckdb
+    db = duckdb.connect()
+    src = "read_parquet('" + cfg["url"].replace("'", "''") + "')"
+    have = {row[0] for row in db.execute(f"DESCRIBE SELECT * FROM {src}").fetchall()}
+
+    def col(name, fallback="NULL"):
+        return name if name in have else f"{fallback} AS {name}"
+
+    def words(items):
+        return r"(^|\W)(" + "|".join(re.escape(w.lower()) for w in items) + r")(\W|$)"
+
+    def employer(items):
+        """Matches the start of the company name. Names marked "=" are common words
+        (Alice, August), so only the name itself or name + Inc/AI/(...) counts."""
+        loose = [re.escape(n.lower()) for n in items if not n.startswith("=")]
+        exact = [re.escape(n[1:].lower()) for n in items if n.startswith("=")]
+        parts = []
+        if loose:
+            parts.append("(" + "|".join(loose) + r")(\W|$)")
+        if exact:
+            parts.append("(" + "|".join(exact) + r")(\W*$|\W*\(|\W+(inc|ai|io|llc|ltd|corp|technologies)\W*$)")
+        return "^(" + "|".join(parts) + ")"
+
+    names = {g: employer(ns) for g, ns in cfg["employers"].items()}
+    firm = r"(^|\W)(llp|pllc|law firm)(\W|$)|^(" + "|".join(re.escape(n.lower()) for n in cfg["law_firms"]) + r")(\W|$)"
+    tests, args = [], []
+    for g, pattern in names.items():
+        titles = [w for tr in cfg["employer_tracks"][g] for w in filters["tracks"][tr]]
+        tests.append("(regexp_matches(lower(company), ?) AND regexp_matches(lower(title), ?))")
+        args += [pattern, words(titles)]
+    tests.append("regexp_matches(lower(title), ?)")
+    args.append(words(cfg["any_employer_titles"]))
+    tests.append("(regexp_matches(lower(company), ?) AND regexp_matches(lower(title), ?))")
+    args += [firm, words(cfg["law_firm_titles"])]
+    us = "(country_iso IS NULL OR country_iso = 'US')" if "country_iso" in have else "TRUE"
+    fresh = "(is_stale IS NULL OR NOT is_stale)" if "is_stale" in have else "TRUE"
+    rows = db.execute(f"""SELECT global_id, company, title, {col('location')}, {col('salary_summary')},
+        url, CAST({'posted_at' if 'posted_at' in have else 'NULL'} AS VARCHAR), {col('description')}
+        FROM {src} WHERE {us} AND {fresh} AND ({' OR '.join(tests)})""", args).fetchall()
+    every = sorted({n for ns in cfg["employers"].values() for n in ns}, key=lambda n: n.lstrip("=").lower())
+    present = {row[0] for row in db.execute(f"SELECT DISTINCT lower(trim(company)) FROM {src} "
+                                            "WHERE regexp_matches(lower(trim(company)), ?)", [employer(every)]).fetchall()}
+    missing = [n.lstrip("=") for n in every if not any(re.search(employer([n]), p) for p in present)]
+
+    skip = {c.lower() for c in skip_companies}
+    oldest = (datetime.now(timezone.utc) - timedelta(days=cfg["max_age_days"])).date().isoformat()
+    jobs, seen, per = {}, set(), {}
+    rows.sort(key=lambda x: x[6] or "", reverse=True)
+    for gid, company, title, loc, pay, url, posted, text in rows:
+        company, title, low = company.strip(), title.strip(), company.strip().lower()
+        posted = (posted or "")[:10]
+        if low in skip or (posted and posted < oldest) or not str(url).startswith("http"):
+            continue
+        job = {"key": "wide:" + str(gid), "company": company, "title": title,
+               "location": (loc or "").strip() or "Location not listed", "pay": pay or "", "url": str(url)}
+        group = next((g for g, p in names.items() if re.search(p, low)), None)
+        if re.search(firm, low):
+            body = (title + " " + (text or "")).lower()
+            special = has_any(title, cfg["law_firm_topics"]) or has_any(body, ["israel", "israeli", "hebrew"])
+            if not special or has_any(title, cfg["law_firm_exclude"]):
+                continue
+            job["track"] = "lawfirm"
+            rules = {**filters, "tracks": {}}
+        elif group:
+            job["tracks"], rules = cfg["employer_tracks"][group], filters
+        else:
+            if not has_any(title, cfg["any_employer_titles"]):
+                continue
+            rules = filters
+        if not matches(job, rules):
+            continue
+        job.pop("tracks", None)
+        same = (low, title.lower())
+        if same in seen:
+            continue
+        per[company] = per.get(company, 0) + 1
+        if per[company] > cfg["max_per_employer"]:
+            continue
+        seen.add(same)
+        job["posted"] = posted
+        job["text"] = posting_text("ashby", {"descriptionPlain": text or ""})
+        jobs[job["key"]] = job
+        if len(jobs) >= cfg["max_jobs"]:
+            break
+    info = {"ok": True, "kept": len(jobs),
+            "not_in_source": [n for n in missing if n.lower() not in skip]}
+    return jobs, info
+
+
+def get_text(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "personal-job-feed/1.0"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.read().decode("utf-8", "replace")
+
+
+def getro_board(board, filters, before, today):
+    """Read a job board run on Getro from its public sitemap and job pages.
+    Getro's own API asks automated tools to stay away, so it is not used.
+    Only new jobs with a matching title are opened, one at a time."""
+    host = board["host"]
+    robots = urllib.robotparser.RobotFileParser()
+    try:
+        robots.parse(get_text(f"https://{host}/robots.txt").splitlines())
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        robots.parse([])
+
+    def page(url):
+        if not robots.can_fetch("personal-job-feed", url):
+            raise PermissionError(f"the site asks tools not to read {url}")
+        time.sleep(board.get("pause", 1))
+        return get_text(url)
+
+    def links(url):
+        found = re.findall(r"<loc>\s*(?:<!\[CDATA\[)?\s*(https?://[^<\]\s]+)", page(url))
+        return [html.unescape(u) for u in found if urllib.parse.urlparse(u).netloc == host]
+
+    urls = links(f"https://{host}/sitemap.xml")
+    for child in [u for u in urls if u.endswith(".xml")][:20]:
+        urls += links(child)
+    tracks = {n: filters["tracks"][n] + board.get("extra_titles", {}).get(n, []) for n in board["tracks"]}
+    # Addresses drop "&", so "trust & safety" is looked for as "trust safety" too.
+    wanted = [w.replace(" & ", " ").replace("'", " ") for ws in tracks.values() for w in ws]
+    listed, jobs, opened, errors = 0, {}, 0, 0
+    for url in dict.fromkeys(urls):
+        m = re.search(r"/companies/[^/]+/jobs/(\d+)-([a-z0-9-]+)/?$", url)
+        if not m:
+            continue
+        listed += 1
+        if not has_any(m[2].replace("-", " "), wanted):
+            continue
+        key = f"getro:{host}:{m[1]}"
+        old = before.get(key)
+        if old and old.get("checked", "") > (datetime.now(timezone.utc) - timedelta(days=3)).date().isoformat():
+            jobs[key] = old
+            continue
+        if opened >= board.get("max_pages", 80):
+            continue
+        opened += 1
+        try:
+            data = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page(url), re.S)
+            j = json.loads(data[1])["props"]["pageProps"]["initialState"]["jobs"]["currentJob"]
+            company, title = j["organization"]["name"].strip(), html.unescape(j["title"]).strip()
+        except PermissionError:
+            raise
+        except Exception:
+            errors += 1
+            if errors > 5 and not jobs:
+                raise ValueError("its job pages could not be read")
+            continue
+        if j.get("status", "active") != "active" or j.get("closedAt") or j.get("deactivatedAt"):
+            continue
+        places = [p["name"] for p in j.get("locations") or [] if isinstance(p, dict) and p.get("name")]
+        job = {"key": key, "company": company, "title": title, "pay": "",
+               "location": "; ".join(dict.fromkeys(places)) or "Location not listed",
+               "url": j["url"] if str(j.get("url")).startswith("http") else url, "tracks": list(tracks)}
+        if not matches(job, {**filters, "tracks": tracks}):
+            continue
+        del job["tracks"]
+        job.update(posted=str(j.get("postedAt") or "")[:10], checked=today, source=board["name"],
+                   text=posting_text("ashby", {"descriptionPlain": j.get("description") or ""}),
+                   first_seen=(old or {}).get("first_seen", today))
+        jobs[key] = job
+    if not listed:
+        raise ValueError("its sitemap lists no jobs")
+    return jobs, {"ok": True, "listed": listed, "opened": opened, "kept": len(jobs), "unreadable": errors}
+
+
 def main():
     today = datetime.now(timezone.utc).date().isoformat()
     filters = json.loads((HERE / "filters.json").read_text(encoding="utf-8"))
@@ -164,8 +346,39 @@ def main():
                 mine = {k: j for k, j in before.items() if j["company"] == company}
             jobs.update(mine)
 
+    wide = {"ok": False}
+    if filters.get("wide_search"):
+        with open(HERE / "companies.csv", newline="", encoding="utf-8-sig") as fh:
+            own = [(row.get("company") or "").strip() for row in csv.DictReader(fh)]
+        try:
+            extra, wide = wide_search(filters["wide_search"], filters, own)
+            for key, job in extra.items():
+                job["first_seen"] = before.get(key, {}).get("first_seen", today)
+        except Exception as e:
+            wide = {"ok": False, "error": f"{type(e).__name__}: {e}"[:400]}
+            extra = {k: j for k, j in before.items() if k.startswith("wide:")}
+        jobs.update(extra)
+        print("wide search:", {k: v for k, v in wide.items() if k != "not_in_source"})
+
+    boards_info = {}
+    for board in filters.get("getro_boards") or []:
+        try:
+            extra, boards_info[board["name"]] = getro_board(board, filters, before, today)
+        except Exception as e:
+            boards_info[board["name"]] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
+            extra = {k: j for k, j in before.items() if k.startswith(f"getro:{board['host']}:")}
+        for key, job in extra.items():
+            # The same job from two sources: keep one, and note that this board lists it.
+            twin = next((x for k, x in jobs.items() if k != key and x["company"].lower() == job["company"].lower()
+                         and x["title"].lower() == job["title"].lower()), None)
+            if twin:
+                twin["source"] = board["name"]
+            else:
+                jobs[key] = job
+        print(board["name"], boards_info[board["name"]])
+
     result = {"updated": datetime.now(timezone.utc).isoformat(timespec="minutes"),
-              "boards_checked": boards - len(failed), "boards_total": boards, "failed": failed,
+              "boards_checked": boards - len(failed), "boards_total": boards, "failed": failed, "wide_search": wide, "boards": boards_info,
               "jobs": sorted(jobs.values(), key=lambda j: (j["first_seen"], j["posted"]), reverse=True)}
     out.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
     new = sum(j["first_seen"] == today for j in jobs.values())
