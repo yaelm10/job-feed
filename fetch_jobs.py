@@ -238,7 +238,7 @@ def get_text(url):
         return resp.read().decode("utf-8", "replace")
 
 
-def getro_board(board, filters, before, today):
+def getro_board(board, filters, before, today, too_old=()):
     """Read a job board run on Getro from its public sitemap and job pages.
     Getro's own API asks automated tools to stay away, so it is not used.
     Only new jobs with a matching title are opened, one at a time."""
@@ -276,6 +276,8 @@ def getro_board(board, filters, before, today):
         if not has_any(m[2].replace("-", " "), wanted):
             continue
         key = f"getro:{host}:{m[1]}"
+        if key in too_old:
+            continue
         old = before.get(key)
         if old and old.get("checked", "") > (datetime.now(timezone.utc) - timedelta(days=3)).date().isoformat():
             jobs[key] = old
@@ -312,12 +314,35 @@ def getro_board(board, filters, before, today):
     return jobs, {"ok": True, "listed": listed, "opened": opened, "kept": len(jobs), "unreadable": errors}
 
 
+def keep_fresh(jobs, state, today, limit):
+    """Drop jobs published more than `limit` days ago. Some employers, such as Google,
+    give no date: those count only if they turn up after tracking began, and the day
+    they turned up is used as an approximate date."""
+    oldest = (datetime.fromisoformat(today) - timedelta(days=limit)).date().isoformat()
+    began = state.setdefault("undated_since", today)
+    undated, fresh, dropped = state.setdefault("undated", {}), {}, set()
+    for key, job in jobs.items():
+        if not job["posted"] or job.get("postedAbout"):
+            first = undated.setdefault(key, today)
+            if first <= began:
+                continue
+            job["posted"], job["postedAbout"] = first, True
+        if job["posted"] >= oldest:
+            fresh[key] = job
+        else:
+            dropped.add(key)
+    state["undated"] = {k: v for k, v in undated.items() if k in jobs}
+    return fresh, dropped
+
+
 def main():
     today = datetime.now(timezone.utc).date().isoformat()
     filters = json.loads((HERE / "filters.json").read_text(encoding="utf-8"))
     out = HERE / "open_jobs.json"
     old = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {"jobs": []}
     before = {j["key"]: j for j in old["jobs"]}
+    state = old.get("state") or {}
+    too_old = set(state.get("too_old") or [])
     jobs, failed, boards = {}, [], 0
     with open(HERE / "companies.csv", newline="", encoding="utf-8-sig") as fh:
         for row in csv.DictReader(fh):
@@ -369,7 +394,7 @@ def main():
     boards_info = {}
     for board in filters.get("getro_boards") or []:
         try:
-            extra, boards_info[board["name"]] = getro_board(board, filters, before, today)
+            extra, boards_info[board["name"]] = getro_board(board, filters, before, today, too_old)
         except Exception as e:
             boards_info[board["name"]] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
             extra = {k: j for k, j in before.items() if k.startswith(f"getro:{board['host']}:")}
@@ -383,8 +408,13 @@ def main():
                 jobs[key] = job
         print(board["name"], boards_info[board["name"]])
 
+    found = len(jobs)
+    jobs, dropped = keep_fresh(jobs, state, today, filters.get("max_age_days", 30))
+    state["too_old"] = sorted(too_old | {k for k in dropped if k.startswith("getro:")})
+    print(f"{found} matching jobs, {len(jobs)} of them published in the last {filters.get('max_age_days', 30)} days")
+
     result = {"updated": datetime.now(timezone.utc).isoformat(timespec="minutes"),
-              "boards_checked": boards - len(failed), "boards_total": boards, "failed": failed, "wide_search": wide, "boards": boards_info,
+              "boards_checked": boards - len(failed), "boards_total": boards, "failed": failed, "wide_search": wide, "boards": boards_info, "max_age_days": filters.get("max_age_days", 30), "state": state,
               "jobs": sorted(jobs.values(), key=lambda j: (j["first_seen"], j["posted"]), reverse=True)}
     out.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
     new = sum(j["first_seen"] == today for j in jobs.values())

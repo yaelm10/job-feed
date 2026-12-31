@@ -1,4 +1,5 @@
 {
+  "max_age_days": 30,
   "tracks": {
     "policy": [
       "policy",
@@ -171,7 +172,7 @@
   "wide_search": {
     "url": "https://storage.stapply.ai/jobs/v1/all.parquet",
     "duckdb_version": "2.0.1",
-    "max_age_days": 90,
+    "max_age_days": 30,
     "max_per_employer": 25,
     "max_jobs": 700,
     "employers": {
