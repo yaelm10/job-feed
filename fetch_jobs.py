@@ -3,10 +3,12 @@ keeps postings that match filters.json, and writes them to open_jobs.json.
 Uses only the Python standard library."""
 import csv
 import html
+import importlib
 import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -135,8 +137,12 @@ def wide_search(cfg, filters, skip_companies):
     try:
         import duckdb
     except ImportError:
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--break-system-packages",
+        # Installed into its own folder, because a folder pip creates now is not on Python's search path.
+        folder = tempfile.mkdtemp()
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--target", folder,
                         "duckdb==" + cfg["duckdb_version"]], check=True, timeout=240)
+        sys.path.insert(0, folder)
+        importlib.invalidate_caches()
         import duckdb
     db = duckdb.connect()
     src = "read_parquet('" + cfg["url"].replace("'", "''") + "')"
