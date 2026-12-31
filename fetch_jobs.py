@@ -177,10 +177,15 @@ def wide_search(cfg, filters, skip_companies):
     args.append(words(cfg["any_employer_titles"]))
     tests.append("(regexp_matches(lower(company), ?) AND regexp_matches(lower(title), ?))")
     args += [firm, words(cfg["law_firm_titles"])]
+    startup = cfg.get("startup_systems") or []
+    startup_titles = cfg.get("startup_titles") or []
+    if startup and startup_titles and "ats_type" in have:
+        tests.append("(lower(CAST(ats_type AS VARCHAR)) IN (" + ",".join("?" * len(startup)) + ") AND regexp_matches(lower(title), ?))")
+        args += [*startup, words(startup_titles)]
     us = "(country_iso IS NULL OR country_iso = 'US')" if "country_iso" in have else "TRUE"
     fresh = "(is_stale IS NULL OR NOT is_stale)" if "is_stale" in have else "TRUE"
     rows = db.execute(f"""SELECT global_id, company, title, {col('location')}, {col('salary_summary')},
-        url, CAST({'posted_at' if 'posted_at' in have else 'NULL'} AS VARCHAR), {col('description')}
+        url, CAST({'posted_at' if 'posted_at' in have else 'NULL'} AS VARCHAR), {col('description')}, {col('ats_type')}
         FROM {src} WHERE {us} AND {fresh} AND ({' OR '.join(tests)})""", args).fetchall()
     every = sorted({n for ns in cfg["employers"].values() for n in ns}, key=lambda n: n.lstrip("=").lower())
     present = {row[0] for row in db.execute(f"SELECT DISTINCT lower(trim(company)) FROM {src} "
@@ -191,7 +196,7 @@ def wide_search(cfg, filters, skip_companies):
     oldest = (datetime.now(timezone.utc) - timedelta(days=cfg["max_age_days"])).date().isoformat()
     jobs, seen, per = {}, set(), {}
     rows.sort(key=lambda x: x[6] or "", reverse=True)
-    for gid, company, title, loc, pay, url, posted, text in rows:
+    for gid, company, title, loc, pay, url, posted, text, system in rows:
         company, title, low = company.strip(), title.strip(), company.strip().lower()
         posted = (posted or "")[:10]
         if low in skip or (posted and posted < oldest) or not str(url).startswith("http"):
@@ -209,7 +214,8 @@ def wide_search(cfg, filters, skip_companies):
         elif group:
             job["tracks"], rules = cfg["employer_tracks"][group], filters
         else:
-            if not has_any(title, cfg["any_employer_titles"]):
+            at_startup = str(system or "").lower() in startup and has_any(title, startup_titles)
+            if not at_startup and not has_any(title, cfg["any_employer_titles"]):
                 continue
             rules = filters
         if not matches(job, rules):
@@ -335,6 +341,29 @@ def keep_fresh(jobs, state, today, limit):
     return fresh, dropped
 
 
+def base_title(title):
+    """'Senior Engagement Manager - New York' and 'Engagement Manager, Texas' are the same kind of role."""
+    head = re.split(r"\s[-\u2013|]\s|,|\(", title.lower())[0]
+    return re.sub(r"\b(senior|sr\.?|junior|jr\.?|lead|principal|staff|associate|i|ii|iii)\b", " ", head).split()
+
+
+def hiring_signs(job, board, today):
+    """Clues that an old posting is a role the company keeps filling, not a forgotten page."""
+    day = lambda n: (datetime.fromisoformat(today) - timedelta(days=n)).date().isoformat()
+    same = [b for b in board if b["url"] != job["url"] and base_title(b["title"]) == base_title(job["title"])]
+    recent = [b for b in same if b["posted"] >= day(60)]
+    new = sum(b["posted"] >= day(30) for b in board)
+    updated = next((b["updated"] for b in board if b["url"] == job["url"]), "")
+    if recent or (len(same) >= 2 and new >= 5):
+        verdict = "likely hiring continuously"
+    elif job["posted"] < day(120) and not same:
+        verdict = "possibly stale"
+    else:
+        verdict = "unclear"
+    return {"verdict": verdict, "same_role_open_now": len(same) + 1, "same_role_posted_last_60_days": len(recent),
+            "company_jobs_posted_last_30_days": new, "company_jobs_open": len(board), "updated": updated}
+
+
 def main():
     today = datetime.now(timezone.utc).date().isoformat()
     filters = json.loads((HERE / "filters.json").read_text(encoding="utf-8"))
@@ -343,7 +372,7 @@ def main():
     before = {j["key"]: j for j in old["jobs"]}
     state = old.get("state") or {}
     too_old = set(state.get("too_old") or [])
-    jobs, failed, boards = {}, [], 0
+    jobs, failed, boards, board_jobs = {}, [], 0, {}
     with open(HERE / "companies.csv", newline="", encoding="utf-8-sig") as fh:
         for row in csv.DictReader(fh):
             company = (row.get("company") or "").strip()
@@ -360,10 +389,13 @@ def main():
                     raise ValueError(f"unknown track {unknown}")
                 if ats not in URLS:
                     raise ValueError(f"unknown ats '{ats}'")
+                board_jobs[company] = []
                 for raw in fetch(ats, slug):
                     job = normalize(company, ats, raw)
                     if not job:
                         continue
+                    board_jobs[company].append({"title": job["title"], "url": job["url"], "posted": posted_date(ats, raw),
+                                                "updated": str(raw.get("updated_at") or "")[:10]})
                     job["tracks"] = tracks
                     if matches(job, filters):
                         del job["tracks"]
@@ -409,13 +441,21 @@ def main():
         print(board["name"], boards_info[board["name"]])
 
     found = len(jobs)
+    # Jobs read straight from a company's own board are listed today, whatever their age.
+    listed_now = {k: j for k, j in jobs.items() if k.split(":")[0] in URLS and j["posted"]}
     jobs, dropped = keep_fresh(jobs, state, today, filters.get("max_age_days", 30))
     state["too_old"] = sorted(too_old | {k for k in dropped if k.startswith("getro:")})
     print(f"{found} matching jobs, {len(jobs)} of them published in the last {filters.get('max_age_days', 30)} days")
 
+    still_open = sorted((j for k, j in listed_now.items() if k not in jobs), key=lambda j: j["posted"], reverse=True)
+
+    for job in still_open:
+        job["signs"] = hiring_signs(job, board_jobs.get(job["company"]) or [], today)
+
     result = {"updated": datetime.now(timezone.utc).isoformat(timespec="minutes"),
               "boards_checked": boards - len(failed), "boards_total": boards, "failed": failed, "wide_search": wide, "boards": boards_info, "max_age_days": filters.get("max_age_days", 30), "state": state,
-              "jobs": sorted(jobs.values(), key=lambda j: (j["first_seen"], j["posted"]), reverse=True)}
+              "jobs": sorted(jobs.values(), key=lambda j: (j["posted"], j["first_seen"]), reverse=True),
+              "still_open": still_open}
     out.write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
     new = sum(j["first_seen"] == today for j in jobs.values())
     print(f"{len(jobs)} open jobs, {new} first seen today, {len(failed)} of {boards} boards failed")
