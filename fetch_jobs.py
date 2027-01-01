@@ -167,10 +167,16 @@ def wide_search(cfg, filters, skip_companies):
         return "^(" + "|".join(parts) + ")"
 
     names = {g: employer(ns) for g, ns in cfg["employers"].items()}
+    # Nonprofits and universities use their own titles ("Research Associate", "Assistant Director").
+    special = {}
+    for g, extra in (cfg.get("group_rules") or {}).items():
+        merged = {n: filters["tracks"][n] + extra.get("titles", {}).get(n, []) for n in cfg["employer_tracks"][g]}
+        out_words = [w for w in filters["title_exclude_any"] if w not in extra.get("allow", [])] + extra.get("exclude", [])
+        special[g] = ({**filters, "tracks": merged, "title_exclude_any": out_words}, extra.get("topics") or [])
     firm = r"(^|\W)(llp|pllc|law firm)(\W|$)|^(" + "|".join(re.escape(n.lower()) for n in cfg["law_firms"]) + r")(\W|$)"
     tests, args = [], []
     for g, pattern in names.items():
-        titles = [w for tr in cfg["employer_tracks"][g] for w in filters["tracks"][tr]]
+        titles = [w for tr in cfg["employer_tracks"][g] for w in (special[g][0] if g in special else filters)["tracks"][tr]]
         tests.append("(regexp_matches(lower(company), ?) AND regexp_matches(lower(title), ?))")
         args += [pattern, words(titles)]
     tests.append("regexp_matches(lower(title), ?)")
@@ -206,13 +212,17 @@ def wide_search(cfg, filters, skip_companies):
         group = next((g for g, p in names.items() if re.search(p, low)), None)
         if re.search(firm, low):
             body = (title + " " + (text or "")).lower()
-            special = has_any(title, cfg["law_firm_topics"]) or has_any(body, ["israel", "israeli", "hebrew"])
-            if not special or has_any(title, cfg["law_firm_exclude"]):
+            suits = has_any(title, cfg["law_firm_topics"]) or has_any(body, ["israel", "israeli", "hebrew"])
+            if not suits or has_any(title, cfg["law_firm_exclude"]):
                 continue
             job["track"] = "lawfirm"
             rules = {**filters, "tracks": {}}
         elif group:
             job["tracks"], rules = cfg["employer_tracks"][group], filters
+            if group in special:
+                rules, topics = special[group]
+                if topics and not has_any(title + " " + (text or ""), topics):
+                    continue
         else:
             at_startup = str(system or "").lower() in startup and has_any(title, startup_titles)
             if not at_startup and not has_any(title, cfg["any_employer_titles"]):
@@ -273,8 +283,10 @@ def getro_board(board, filters, before, today, too_old=()):
     tracks = {n: filters["tracks"][n] + board.get("extra_titles", {}).get(n, []) for n in board["tracks"]}
     # Addresses drop "&", so "trust & safety" is looked for as "trust safety" too.
     wanted = [w.replace(" & ", " ").replace("'", " ") for ws in tracks.values() for w in ws]
-    listed, jobs, opened, errors = 0, {}, 0, 0
-    for url in dict.fromkeys(urls):
+    listed, jobs, opened, errors, waiting, no = 0, {}, 0, 0, 0, set()
+    # Newest first: job numbers on these boards go up over time.
+    number = lambda u: int((re.search(r"/jobs/(\d+)-", u) or [0, 0])[1])
+    for url in sorted(dict.fromkeys(urls), key=number, reverse=True):
         m = re.search(r"/companies/[^/]+/jobs/(\d+)-([a-z0-9-]+)/?$", url)
         if not m:
             continue
@@ -289,6 +301,7 @@ def getro_board(board, filters, before, today, too_old=()):
             jobs[key] = old
             continue
         if opened >= board.get("max_pages", 80):
+            waiting += 1
             continue
         opened += 1
         try:
@@ -303,12 +316,14 @@ def getro_board(board, filters, before, today, too_old=()):
                 raise ValueError("its job pages could not be read")
             continue
         if j.get("status", "active") != "active" or j.get("closedAt") or j.get("deactivatedAt"):
+            no.add(key)
             continue
         places = [p["name"] for p in j.get("locations") or [] if isinstance(p, dict) and p.get("name")]
         job = {"key": key, "company": company, "title": title, "pay": "",
                "location": "; ".join(dict.fromkeys(places)) or "Location not listed",
                "url": j["url"] if str(j.get("url")).startswith("http") else url, "tracks": list(tracks)}
         if not matches(job, {**filters, "tracks": tracks}):
+            no.add(key)  # wrong place or title: no need to open it again tomorrow
             continue
         del job["tracks"]
         job.update(posted=str(j.get("postedAt") or "")[:10], checked=today, source=board["name"],
@@ -317,7 +332,8 @@ def getro_board(board, filters, before, today, too_old=()):
         jobs[key] = job
     if not listed:
         raise ValueError("its sitemap lists no jobs")
-    return jobs, {"ok": True, "listed": listed, "opened": opened, "kept": len(jobs), "unreadable": errors}
+    return jobs, {"ok": True, "listed": listed, "opened": opened, "kept": len(jobs), "unreadable": errors,
+                  "left_for_next_run": waiting, "rejected": sorted(no)}
 
 
 def keep_fresh(jobs, state, today, limit):
@@ -339,6 +355,98 @@ def keep_fresh(jobs, state, today, limit):
             dropped.add(key)
     state["undated"] = {k: v for k, v in undated.items() if k in jobs}
     return fresh, dropped
+
+
+def plain_board(board, filters, before, today, too_old=()):
+    """Read a job board through its sitemap and the standard job data (schema.org
+    JobPosting) that many sites put in their pages for search engines."""
+    host = board["host"]
+    robots = urllib.robotparser.RobotFileParser()
+    rules = ""
+    try:
+        rules = get_text(f"https://{host}/robots.txt")
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+    robots.parse(rules.splitlines())
+
+    def page(url):
+        if not robots.can_fetch("personal-job-feed", url):
+            raise PermissionError(f"the site asks tools not to read {url}")
+        time.sleep(board.get("pause", 1))
+        return get_text(url)
+
+    def postings(node):
+        if isinstance(node, list):
+            return [p for n in node for p in postings(n)]
+        if not isinstance(node, dict):
+            return []
+        kind = node.get("@type")
+        if kind == "JobPosting" or (isinstance(kind, list) and "JobPosting" in kind):
+            return [node]
+        return postings(node.get("@graph") or [])
+
+    def place(p):
+        spots = p.get("jobLocation") or []
+        names = []
+        for s in spots if isinstance(spots, list) else [spots]:
+            a = s.get("address") if isinstance(s, dict) else s
+            names.append(", ".join(str(a[k]) for k in ("addressLocality", "addressRegion") if a.get(k)) if isinstance(a, dict) else str(a or ""))
+        if p.get("jobLocationType") == "TELECOMMUTE":
+            names.append("Remote")
+        return "; ".join(dict.fromkeys(n for n in names if n)) or "Location not listed"
+
+    maps = re.findall(r"(?im)^sitemap:\s*(\S+)", rules) or [f"https://{host}/sitemap.xml"]
+    found, queue, read = {}, maps[:5], 0
+    while queue and read < 25:
+        read += 1
+        for loc, mod in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>(?:\s*<lastmod>\s*([^<\s]+))?", page(queue.pop(0))):
+            loc = html.unescape(loc)
+            if urllib.parse.urlparse(loc).netloc.removeprefix("www.") != host.removeprefix("www."):
+                continue
+            if loc.endswith(".xml"):
+                queue.append(loc)
+            else:
+                found[loc] = mod[:10]
+    tracks = {n: filters["tracks"][n] + board.get("extra_titles", {}).get(n, []) for n in board["tracks"]}
+    wanted = [w.replace(" & ", " ").replace("'", " ") for ws in tracks.values() for w in ws]
+    urls = [u for u in found if re.search(board.get("path", r"/(jobs?|positions?|vacanc\w+)/[^/]"), urllib.parse.urlparse(u).path)]
+    jobs, no, opened, waiting, without = {}, set(), 0, 0, 0
+    for url in sorted(urls, key=lambda u: found[u], reverse=True):
+        slug = re.sub(r"[-_/]+", " ", urllib.parse.unquote(urllib.parse.urlparse(url).path))
+        key = f"board:{url}"
+        if key in too_old or (re.search(r"[a-z]{4,}.*[a-z]{4,}", slug.replace("jobs", "")) and not has_any(slug, wanted)):
+            continue
+        if key in before:
+            jobs[key] = before[key]
+            continue
+        if opened >= board.get("max_pages", 60):
+            waiting += 1
+            continue
+        opened += 1
+        try:
+            blocks = re.findall(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', page(url), re.S | re.I)
+            p = next(iter([x for b in blocks for x in postings(json.loads(b, strict=False))]), None)
+        except (ValueError, urllib.error.HTTPError):
+            p = None
+        if not p:
+            without += 1
+            if without >= 8 and not jobs:
+                break
+            continue
+        org = p.get("hiringOrganization") or {}
+        job = {"key": key, "company": str(org.get("name") if isinstance(org, dict) else org).strip(), "pay": "",
+               "title": html.unescape(str(p.get("title") or "")).strip(), "location": place(p), "url": url, "tracks": list(tracks)}
+        if not matches(job, {**filters, "tracks": tracks}):
+            no.add(key)
+            continue
+        del job["tracks"]
+        job.update(posted=str(p.get("datePosted") or "")[:10], source=board["name"], first_seen=today,
+                   text=posting_text("greenhouse", {"content": str(p.get("description") or "")}))
+        jobs[key] = job
+    return jobs, {"ok": True, "pages_in_sitemap": len(found), "job_pages": len(urls), "opened": opened, "kept": len(jobs),
+                  "without_job_data": without, "left_for_next_run": waiting, "sample": sorted(found)[:: max(1, len(found) // 12)][:12],
+                  "rejected": sorted(no)}
 
 
 def base_title(title):
@@ -424,27 +532,29 @@ def main():
         print("wide search:", {k: v for k, v in wide.items() if k != "not_in_source"})
 
     boards_info = {}
-    for board in filters.get("getro_boards") or []:
+    for board in (filters.get("getro_boards") or []) + (filters.get("plain_boards") or []):
+        read_board = plain_board if board in (filters.get("plain_boards") or []) else getro_board
         try:
-            extra, boards_info[board["name"]] = getro_board(board, filters, before, today, too_old)
+            extra, boards_info[board["name"]] = read_board(board, filters, before, today, too_old)
         except Exception as e:
             boards_info[board["name"]] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
-            extra = {k: j for k, j in before.items() if k.startswith(f"getro:{board['host']}:")}
+            extra = {k: j for k, j in before.items() if k.startswith(f"getro:{board['host']}:") or j.get("source") == board["name"]}
         for key, job in extra.items():
             # The same job from two sources: keep one, and note that this board lists it.
             twin = next((x for k, x in jobs.items() if k != key and x["company"].lower() == job["company"].lower()
                          and x["title"].lower() == job["title"].lower()), None)
             if twin:
-                twin["source"] = board["name"]
+                twin.setdefault("source", board["name"])
             else:
                 jobs[key] = job
+        too_old |= set(boards_info[board["name"]].pop("rejected", []))
         print(board["name"], boards_info[board["name"]])
 
     found = len(jobs)
     # Jobs read straight from a company's own board are listed today, whatever their age.
     listed_now = {k: j for k, j in jobs.items() if k.split(":")[0] in URLS and j["posted"]}
     jobs, dropped = keep_fresh(jobs, state, today, filters.get("max_age_days", 30))
-    state["too_old"] = sorted(too_old | {k for k in dropped if k.startswith("getro:")})
+    state["too_old"] = sorted(too_old | {k for k in dropped if k.startswith(("getro:", "board:"))})
     print(f"{found} matching jobs, {len(jobs)} of them published in the last {filters.get('max_age_days', 30)} days")
 
     still_open = sorted((j for k, j in listed_now.items() if k not in jobs), key=lambda j: j["posted"], reverse=True)

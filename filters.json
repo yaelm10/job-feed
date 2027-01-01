@@ -24,7 +24,9 @@
       "elections",
       "civic",
       "misinformation",
-      "ai ethics"
+      "ai ethics",
+      "privacy manager",
+      "privacy program"
     ],
     "legaltech": [
       "legal engineer",
@@ -75,7 +77,9 @@
       "program manager",
       "generalist",
       "founders office",
-      "founder’s office"
+      "founder’s office",
+      "founder associate",
+      "founding generalist"
     ]
   },
   "title_exclude_any": [
@@ -149,7 +153,12 @@
     "Washington DC",
     "Washington D.C.",
     "DC",
-    "D.C."
+    "D.C.",
+    "Stanford",
+    "Berkeley",
+    "Brooklyn",
+    "Manhattan",
+    "District of Columbia"
   ],
   "remote_exclude_any": [
     "Ireland",
@@ -176,7 +185,7 @@
     "duckdb_version": "2.0.1",
     "max_age_days": 30,
     "max_per_employer": 12,
-    "max_jobs": 800,
+    "max_jobs": 1000,
     "employers": {
       "big_tech": [
         "Google",
@@ -280,8 +289,56 @@
         "Center for AI Safety",
         "Carnegie Endowment",
         "Atlantic Council",
-        "Georgetown University",
-        "Stanford University"
+        "=cdt",
+        "=ADL",
+        "=accessnow",
+        "AccessNow",
+        "The Aspen Institute",
+        "Pew Research",
+        "The Pew Charitable",
+        "=cnas",
+        "Center for a New American Security",
+        "Council on Foreign Relations",
+        "R Street",
+        "Cato Institute",
+        "CENTER FOR AMERICAN PROGRESS",
+        "Public Knowledge",
+        "=freepress",
+        "Institute for Strategic Dialogue",
+        "Protect Democracy",
+        "Campaign Legal Center",
+        "=issueonereform",
+        "Issue One",
+        "Freedom House",
+        "Reporters Committee",
+        "=pen",
+        "Pen American",
+        "The AI Policy Network",
+        "Center For Humane Technology",
+        "Wikimedia Foundation",
+        "Mozilla Foundation",
+        "Urban Institute",
+        "Electronic Privacy",
+        "Tech Policy Press",
+        "Encode",
+        "Democracy Forward",
+        "States United",
+        "Bipartisan Policy Center",
+        "Carnegie Corporation",
+        "Hewlett Foundation",
+        "Knight Foundation",
+        "Open Society",
+        "MacArthur Foundation",
+        "Schmidt Sciences",
+        "Ada Lovelace",
+        "Ranking Digital",
+        "Meedan",
+        "NewsGuard",
+        "Internet Archive",
+        "American Jewish Committee",
+        "Anti Defamation",
+        "Jewish Federation",
+        "Israel Policy Forum"
       ],
       "legal_tech": [
         "Ironclad",
@@ -512,6 +569,37 @@
         "Unit21",
         "=Persona",
         "Safe Superintelligence"
+      ],
+      "universities": [
+        "=Stanford",
+        "Stanford University",
+        "Hoover Institution",
+        "=NYU",
+        "New York University",
+        "Columbia University",
+        "Georgetown University",
+        "=Georgetown",
+        "George Washington University",
+        "American University",
+        "Johns Hopkins University",
+        "=jhu",
+        "Howard University",
+        "Cornell University",
+        "Princeton University",
+        "Yeshiva University",
+        "=New School",
+        "The New School",
+        "University of San Francisco",
+        "Research Foundation of CUNY",
+        "Fordham University",
+        "University of California, Berkeley",
+        "UC Berkeley",
+        "Santa Clara University",
+        "George Mason University",
+        "Harvard University",
+        "Yale University",
+        "Massachusetts Institute of Technology",
+        "University of California"
       ]
     },
     "employer_tracks": {
@@ -519,7 +607,8 @@
         "policy"
       ],
       "nonprofit": [
-        "policy"
+        "policy",
+        "operations"
       ],
       "legal_tech": [
         "legaltech",
@@ -547,6 +636,10 @@
         "policy",
         "operations",
         "legaltech"
+      ],
+      "universities": [
+        "policy",
+        "operations"
       ]
     },
     "any_employer_titles": [
@@ -686,8 +779,126 @@
       "ai counsel",
       "legal operations",
       "legal product",
-      "engagement manager"
-    ]
+      "engagement manager",
+      "deployment strategist",
+      "founder associate",
+      "founding generalist",
+      "privacy manager",
+      "privacy program",
+      "government affairs",
+      "policy analyst"
+    ],
+    "group_rules": {
+      "nonprofit": {
+        "titles": {
+          "policy": [
+            "research associate",
+            "research analyst",
+            "research lead",
+            "research manager",
+            "research fellow",
+            "researcher",
+            "policy fellow",
+            "fellow",
+            "program associate",
+            "program officer",
+            "program lead",
+            "program coordinator",
+            "senior associate",
+            "advocacy",
+            "staff attorney",
+            "legal",
+            "strategist",
+            "investigator"
+          ],
+          "operations": [
+            "project manager",
+            "operations associate",
+            "associate director",
+            "assistant director",
+            "deputy director"
+          ]
+        },
+        "allow": [
+          "director"
+        ],
+        "exclude": [
+          "executive director",
+          "managing director",
+          "senior director",
+          "fundraising",
+          "development officer",
+          "major gifts",
+          "donor",
+          "paralegal"
+        ]
+      },
+      "universities": {
+        "titles": {
+          "policy": [
+            "research associate",
+            "research program",
+            "research manager",
+            "fellow",
+            "legal",
+            "academic program",
+            "staff attorney"
+          ],
+          "operations": [
+            "associate director",
+            "assistant director",
+            "project manager",
+            "program administrator",
+            "center manager"
+          ]
+        },
+        "allow": [
+          "director"
+        ],
+        "exclude": [
+          "executive director",
+          "managing director",
+          "senior director",
+          "postdoctoral",
+          "postdoc",
+          "faculty",
+          "professor",
+          "lecturer",
+          "athletics",
+          "development officer",
+          "gifts",
+          "alumni",
+          "nurse",
+          "clinical",
+          "student employment",
+          "coach",
+          "admissions",
+          "residential",
+          "dining",
+          "lab",
+          "laboratory"
+        ],
+        "topics": [
+          "artificial intelligence",
+          "ai policy",
+          "technology policy",
+          "tech policy",
+          "law school",
+          "public policy",
+          "cyber policy",
+          "internet and society",
+          "platform governance",
+          "democracy",
+          "elections",
+          "human-centered",
+          "digital rights",
+          "freedom of expression",
+          "misinformation",
+          "disinformation",
+          "israel studies"
+        ]
+      }
+    }
   },
   "getro_boards": [
     {
@@ -713,6 +924,243 @@
         ]
       },
       "max_pages": 80,
+      "pause": 1
+    },
+    {
+      "name": "Israel VC Forum",
+      "host": "israelvcforum.getro.com",
+      "tracks": [
+        "policy",
+        "legaltech",
+        "operations"
+      ],
+      "extra_titles": {
+        "policy": [
+          "legal",
+          "compliance",
+          "privacy",
+          "public affairs"
+        ],
+        "operations": [
+          "head of operations",
+          "business manager",
+          "community manager",
+          "partnerships manager"
+        ]
+      },
+      "max_pages": 70,
+      "pause": 1
+    },
+    {
+      "name": "TLV Partners",
+      "host": "jobs.tlv.partners",
+      "tracks": [
+        "policy",
+        "legaltech",
+        "operations"
+      ],
+      "extra_titles": {
+        "policy": [
+          "legal",
+          "compliance",
+          "privacy",
+          "public affairs"
+        ],
+        "operations": [
+          "head of operations",
+          "business manager",
+          "community manager",
+          "partnerships manager"
+        ]
+      },
+      "max_pages": 40,
+      "pause": 1
+    },
+    {
+      "name": "Democracy Fund",
+      "host": "network-jobs.democracyfund.org",
+      "tracks": [
+        "policy",
+        "legaltech",
+        "operations"
+      ],
+      "extra_titles": {
+        "policy": [
+          "legal",
+          "researcher",
+          "research manager",
+          "advocacy",
+          "advocate",
+          "litigation",
+          "strategist"
+        ],
+        "operations": [
+          "project manager"
+        ]
+      },
+      "max_pages": 62,
+      "pause": 1
+    },
+    {
+      "name": "Fast Forward (tech nonprofits)",
+      "host": "jobs.ffwd.org",
+      "tracks": [
+        "policy",
+        "legaltech",
+        "operations"
+      ],
+      "extra_titles": {
+        "policy": [
+          "legal",
+          "advocacy"
+        ]
+      },
+      "max_pages": 60,
+      "pause": 1
+    },
+    {
+      "name": "Tech:NYC",
+      "host": "jobs.technyc.org",
+      "tracks": [
+        "policy",
+        "legaltech",
+        "operations"
+      ],
+      "extra_titles": {
+        "policy": [
+          "privacy manager",
+          "privacy program"
+        ]
+      },
+      "max_pages": 80,
+      "pause": 1
+    },
+    {
+      "name": "General Catalyst",
+      "host": "jobs.generalcatalyst.com",
+      "tracks": [
+        "policy",
+        "legaltech",
+        "operations"
+      ],
+      "extra_titles": {
+        "policy": [
+          "privacy manager",
+          "privacy program"
+        ]
+      },
+      "max_pages": 60,
+      "pause": 1
+    },
+    {
+      "name": "Insight Partners",
+      "host": "jobs.insightpartners.com",
+      "tracks": [
+        "policy",
+        "legaltech",
+        "operations"
+      ],
+      "extra_titles": {
+        "policy": [
+          "privacy manager",
+          "privacy program"
+        ]
+      },
+      "max_pages": 60,
+      "pause": 1
+    },
+    {
+      "name": "Accel",
+      "host": "jobs.accel.com",
+      "tracks": [
+        "policy",
+        "legaltech",
+        "operations"
+      ],
+      "extra_titles": {
+        "policy": [
+          "privacy manager",
+          "privacy program"
+        ]
+      },
+      "max_pages": 60,
+      "pause": 1
+    },
+    {
+      "name": "Menlo Ventures",
+      "host": "jobs.menlovc.com",
+      "tracks": [
+        "policy",
+        "legaltech",
+        "operations"
+      ],
+      "extra_titles": {
+        "policy": [
+          "privacy manager",
+          "privacy program"
+        ]
+      },
+      "max_pages": 60,
+      "pause": 1
+    },
+    {
+      "name": "Khosla Ventures",
+      "host": "jobs.khoslaventures.com",
+      "tracks": [
+        "policy",
+        "legaltech",
+        "operations"
+      ],
+      "extra_titles": {
+        "policy": [
+          "privacy manager",
+          "privacy program"
+        ]
+      },
+      "max_pages": 60,
+      "pause": 1
+    }
+  ],
+  "plain_boards": [
+    {
+      "name": "T&S Network",
+      "host": "trustsafety.net",
+      "tracks": [
+        "policy",
+        "legaltech",
+        "operations"
+      ],
+      "extra_titles": {
+        "policy": [
+          "analyst",
+          "investigator",
+          "abuse",
+          "fraud",
+          "enforcement",
+          "escalations",
+          "safety"
+        ]
+      },
+      "max_pages": 80,
+      "pause": 1
+    },
+    {
+      "name": "80,000 Hours",
+      "host": "jobs.80000hours.org",
+      "tracks": [
+        "policy",
+        "legaltech",
+        "operations"
+      ],
+      "extra_titles": {
+        "policy": [
+          "research associate",
+          "fellow",
+          "program associate",
+          "legal"
+        ]
+      },
+      "max_pages": 60,
       "pause": 1
     }
   ]
